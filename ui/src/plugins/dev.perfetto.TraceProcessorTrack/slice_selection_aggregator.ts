@@ -380,8 +380,8 @@ export class SliceSelectionAggregator implements Aggregator {
       },
       // The aggregation table has an `arg_set_id` column, so we can expose a
       // parameterized `args.*` column to the datagrid.
-      sqlConfig: ({tableName}): SQLTableSchema => ({
-        tableOrSubquery: tableName,
+      sqlConfig: ({sqlTable}): SQLTableSchema => ({
+        tableOrSubquery: sqlTable.name,
         columns: {
           args: {
             expression: (alias, key) =>

@@ -52,9 +52,10 @@ import {ExportButton} from '../widgets/export_button';
 import {AsyncMemo, AtomicTaskQueue} from '../base/async_memo';
 import {Memo} from '../base/memo';
 import type {ColumnSchema} from './widgets/datagrid/datagrid_schema';
+import {SharedAsyncDisposable} from '../base/shared_disposable';
 
 export interface AggregationData extends AsyncDisposable {
-  readonly tableName: string;
+  readonly sqlTable: DisposableSqlEntity;
   readonly barChartData?: ReadonlyArray<BarChartData>;
 }
 
@@ -62,7 +63,7 @@ export function createAggregationData(
   table: DisposableSqlEntity,
 ): AggregationData {
   return {
-    tableName: table.name,
+    sqlTable: table,
     [Symbol.asyncDispose]: () => table[Symbol.asyncDispose](),
   };
 }
@@ -230,6 +231,7 @@ export async function createIITable<
 interface PreparedAggregation extends AsyncDisposable {
   readonly data: AggregationData;
   readonly dataSource: SQLDataSource;
+  readonly sharedTable: SharedAsyncDisposable<DisposableSqlEntity>;
 }
 
 /**
@@ -287,6 +289,7 @@ export function createAggregationTab(
           if (!currentAggregation) return undefined;
 
           const data = await currentAggregation.prepareData(trace.engine);
+          const sharedTable = SharedAsyncDisposable.wrap(data.sqlTable);
           const dataSource = createAggregationDataSource(
             trace,
             aggregator,
@@ -296,9 +299,10 @@ export function createAggregationTab(
           return {
             data,
             dataSource,
+            sharedTable,
             [Symbol.asyncDispose]: async () => {
               dataSource.dispose();
-              await data[Symbol.asyncDispose]();
+              await sharedTable[Symbol.asyncDispose]();
             },
           };
         },
@@ -324,7 +328,7 @@ export function createAggregationTab(
         };
       }
 
-      const {data, dataSource} = preparedAggregation;
+      const {data, dataSource, sharedTable} = preparedAggregation;
 
       const dataGridState: DataGridState = {
         columns: dataModel.columns,
@@ -348,20 +352,14 @@ export function createAggregationTab(
               ],
               pivot: undefined,
             };
-            const drilldownSelection: AreaSelection = {
-              ...selection,
-              trackUris: [...selection.trackUris],
-              tracks: [...selection.tracks],
-            };
             addEphemeralTab(trace, `aggregation_drilldown_${aggregator.id}`, {
               getTitle: () => `${aggregator.getTabName()} drill-down`,
               render: () =>
                 m(AggregationDrilldownPanel, {
                   trace,
                   aggregator,
-                  aggregation: currentAggregation,
-                  selection: drilldownSelection,
-                  queue,
+                  aggregationData: data,
+                  sharedTable,
                   initialDataModel,
                 }),
             });
