@@ -63,6 +63,19 @@ core::Tree MakeTree(StringPool* pool, const std::vector<Frame>& frames) {
   return tree;
 }
 
+void AddStringColumn(core::Tree* tree,
+                     StringPool* pool,
+                     const char* name,
+                     const std::vector<std::string>& values) {
+  std::vector<StringPool::Id> ids;
+  ids.reserve(values.size());
+  for (const std::string& value : values) {
+    ids.push_back(pool->InternString(base::StringView(value)));
+  }
+  tree->names.emplace_back(name);
+  tree->columns.push_back(ColumnFromValues(ids));
+}
+
 Config MakeConfig(const core::Tree& tree, StringPool& pool) {
   Config config(pool);
   config.name = &tree.columns[0];
@@ -92,6 +105,64 @@ TEST(FlamegraphTest, TopDownMergesSiblings) {
   EXPECT_EQ(Value<int64_t>(*result, "self_value", 1), 5);
   EXPECT_EQ(Value<int64_t>(*result, "cumulative_value", 1), 9);
   EXPECT_EQ(result->parent[2], 1u);
+}
+
+TEST(FlamegraphTest, StringAggregates) {
+  StringPool pool;
+  core::Tree input =
+      MakeTree(&pool, {{"main", std::nullopt, 1}, {"x", 0, 2}, {"x", 0, 3}});
+  AddStringColumn(&input, &pool, "source", {"root", "a", "b"});
+  Config config = MakeConfig(input, pool);
+  config.aggregate_columns.push_back(
+      {&input.columns[2], Config::Aggregate::kOneOrSummary, "summary"});
+  config.aggregate_columns.push_back(
+      {&input.columns[2], Config::Aggregate::kConcatWithComma, "concatenated"});
+
+  auto result = Build(std::move(input), config);
+  ASSERT_TRUE(result.ok());
+  ASSERT_EQ(result->row_count, 2u);
+  EXPECT_EQ(
+      pool.Get(Value<StringPool::Id>(*result, "summary", 0)).ToStdString(),
+      "root");
+  EXPECT_EQ(
+      pool.Get(Value<StringPool::Id>(*result, "summary", 1)).ToStdString(),
+      "a and 2 others");
+  EXPECT_EQ(
+      pool.Get(Value<StringPool::Id>(*result, "concatenated", 1)).ToStdString(),
+      "a,b");
+}
+
+// A column whose rows are all null loses its type when materialized by the
+// dataframe layer (it becomes all-zero Int64 with an all-null bitvector).
+// String aggregates over such a column must produce an all-null output rather
+// than being rejected.
+TEST(FlamegraphTest, AllNullStringAggregate) {
+  StringPool pool;
+  core::Tree input =
+      MakeTree(&pool, {{"main", std::nullopt, 1}, {"x", 0, 2}, {"x", 0, 3}});
+  // Replicate the dataframe's all-null column representation: Int64 storage
+  // with an all-false null bitvector.
+  core::Tree::Column column = core::Tree::Column::Create<int64_t>(3);
+  column.null_bv = core::BitVector::CreateWithSize(3);
+  input.names.emplace_back("source");
+  input.columns.push_back(std::move(column));
+  Config config = MakeConfig(input, pool);
+  config.aggregate_columns.push_back(
+      {&input.columns[2], Config::Aggregate::kOneOrSummary, "summary"});
+  config.aggregate_columns.push_back(
+      {&input.columns[2], Config::Aggregate::kConcatWithComma, "concatenated"});
+
+  auto result = Build(std::move(input), config);
+  ASSERT_TRUE(result.ok());
+  ASSERT_EQ(result->row_count, 2u);
+  for (uint32_t row = 0; row < result->row_count; ++row) {
+    for (const char* name : {"summary", "concatenated"}) {
+      auto output = result->Find(name);
+      ASSERT_TRUE(output);
+      ASSERT_TRUE((*output)->null_bv.size() > 0);
+      EXPECT_FALSE((*output)->null_bv.is_set(row));
+    }
+  }
 }
 
 TEST(FlamegraphTest, BottomUp) {

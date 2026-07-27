@@ -33,6 +33,23 @@ inline bool IsNumericColumn(const core::Tree::Column& column) {
   return column.type.Is<core::Int64>() || column.type.Is<core::Double>();
 }
 
+// Returns true if every row of the column is null. The dataframe layer
+// materializes all-null columns without any value type information (as
+// all-zero Int64 with an all-null bitvector), so callers that only care
+// about the absence of values can treat them uniformly regardless of the
+// column's original SQL type.
+inline bool IsAllNullColumn(const core::Tree::Column& column) {
+  if (column.null_bv.size() == 0) {
+    return false;
+  }
+  for (uint32_t row = 0; row < column.null_bv.size(); ++row) {
+    if (column.null_bv.is_set(row)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Fully resolved inputs to the flamegraph algorithm. The SQL layer is
 // responsible for resolving column names, validating column types, and
 // compiling patterns before calling Build. Per-row matching remains part of
@@ -53,6 +70,8 @@ struct Config {
 
   enum class Aggregate {
     kSum,
+    kOneOrSummary,
+    kConcatWithComma,
   };
 
   struct AggregateColumn {
@@ -94,9 +113,9 @@ struct Config {
   }
 };
 
-// Consumes a parent-before-child tree and returns a merged structural
-// flamegraph. Presentation layout is deliberately left to PerfettoSQL.
-base::StatusOr<core::Tree> Build(core::Tree&&, const Config&);
+// Builds a merged structural flamegraph from a parent-before-child tree.
+// Presentation layout is deliberately left to PerfettoSQL.
+base::StatusOr<core::Tree> Build(const core::Tree&, const Config&);
 
 }  // namespace perfetto::trace_processor::flamegraph
 

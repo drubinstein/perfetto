@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -201,6 +202,94 @@ struct AggregateColumns {
   core::Tree::Column upward;
 };
 
+class OneOrSummaryState {
+ public:
+  void Add(StringPool::Id value, StringPool&) {
+    if (!has_value_) {
+      representative_ = value;
+      has_value_ = true;
+      return;
+    }
+    if (!distinct_values_ && value == representative_) {
+      return;
+    }
+    if (!distinct_values_) {
+      distinct_values_ =
+          std::make_unique<base::FlatHashMapV2<StringPool::Id, bool>>();
+      distinct_values_->Insert(representative_, true);
+    }
+    distinct_values_->Insert(value, true);
+  }
+
+  void Merge(const OneOrSummaryState& other, StringPool& pool) {
+    if (!other.has_value_) {
+      return;
+    }
+    Add(other.representative_, pool);
+    if (!other.distinct_values_) {
+      return;
+    }
+    for (auto it = other.distinct_values_->GetIterator(); it; ++it) {
+      if (it.key() != other.representative_) {
+        Add(it.key(), pool);
+      }
+    }
+  }
+
+  bool has_value() const { return has_value_; }
+
+  StringPool::Id Output(StringPool& pool) const {
+    PERFETTO_DCHECK(has_value_);
+    if (!distinct_values_) {
+      return representative_;
+    }
+    std::string summary = pool.Get(representative_).ToStdString();
+    summary += " and ";
+    summary += std::to_string(distinct_values_->size());
+    summary += " others";
+    return pool.InternString(base::StringView(summary));
+  }
+
+ private:
+  StringPool::Id representative_;
+  bool has_value_ = false;
+  std::unique_ptr<base::FlatHashMapV2<StringPool::Id, bool>> distinct_values_;
+};
+
+class ConcatWithCommaState {
+ public:
+  void Add(StringPool::Id value, StringPool& pool) {
+    if (has_value_) {
+      value_.push_back(',');
+    }
+    const auto str = pool.Get(value);
+    value_.append(str.data(), str.size());
+    has_value_ = true;
+  }
+
+  void Merge(const ConcatWithCommaState& other, StringPool&) {
+    if (!other.has_value_) {
+      return;
+    }
+    if (has_value_) {
+      value_.push_back(',');
+    }
+    value_.append(other.value_);
+    has_value_ = true;
+  }
+
+  bool has_value() const { return has_value_; }
+
+  StringPool::Id Output(StringPool& pool) const {
+    PERFETTO_DCHECK(has_value_);
+    return pool.InternString(base::StringView(value_));
+  }
+
+ private:
+  std::string value_;
+  bool has_value_ = false;
+};
+
 struct PackedTree {
   explicit PackedTree(uint32_t capacity)
       : depths(core::Slab<int64_t>::Alloc(capacity)),
@@ -246,7 +335,7 @@ struct PackedTree {
 // class declaration readable.
 class FlamegraphBuilder {
  public:
-  FlamegraphBuilder(core::Tree& input, const Config& config);
+  FlamegraphBuilder(const core::Tree& input, const Config& config);
 
   base::StatusOr<core::Tree> Run();
 
@@ -295,12 +384,20 @@ class FlamegraphBuilder {
   base::Status SumAggregateColumn(const core::Tree::Column& input,
                                   AggregateColumns* output);
 
+  template <typename State>
+  core::Tree::Column StringAggregateStatesToColumn(
+      const std::vector<State>& states);
+
+  template <typename State>
+  void StringAggregateColumn(const core::Tree::Column& input,
+                             AggregateColumns* output);
+
   void AppendPackedNodes(const core::TreePathInterner& tree,
                          core::Span<const MetricColumns> metrics,
                          bool upward,
                          PackedTree* output) const;
 
-  core::Tree& input_;
+  const core::Tree& input_;
   const Config& config_;
   uint64_t required_show_stack_bits_;
 
@@ -327,8 +424,12 @@ bool IsValidConfig(const Config& config) {
     if (!aggregate.input || aggregate.output_name.empty()) {
       return false;
     }
-    if (aggregate.aggregate == Config::Aggregate::kSum &&
-        !IsNumericColumn(*aggregate.input)) {
+    if (aggregate.aggregate == Config::Aggregate::kSum) {
+      if (!IsNumericColumn(*aggregate.input)) {
+        return false;
+      }
+    } else if (!aggregate.input->type.Is<core::String>() &&
+               !IsAllNullColumn(*aggregate.input)) {
       return false;
     }
   }
@@ -359,7 +460,8 @@ bool PathState::ContributesToDownwardCumulative(
          StackContributes(required_show_stack_bits);
 }
 
-FlamegraphBuilder::FlamegraphBuilder(core::Tree& input, const Config& config)
+FlamegraphBuilder::FlamegraphBuilder(const core::Tree& input,
+                                     const Config& config)
     : input_(input),
       config_(config),
       required_show_stack_bits_(
@@ -860,16 +962,89 @@ base::Status FlamegraphBuilder::SumAggregateColumn(
   return base::OkStatus();
 }
 
+template <typename State>
+core::Tree::Column FlamegraphBuilder::StringAggregateStatesToColumn(
+    const std::vector<State>& states) {
+  core::Tree::Column column = core::Tree::Column::Create<StringPool::Id>(
+      static_cast<uint32_t>(states.size()));
+  column.null_bv = core::BitVector::CreateWithSize(states.size(), false);
+  core::Span<StringPool::Id> output_values =
+      column.unchecked_span<StringPool::Id>();
+  for (uint32_t row = 0; row < states.size(); ++row) {
+    if (states[row].has_value()) {
+      output_values[row] = states[row].Output(config_.pool);
+      column.null_bv.set(row);
+    }
+  }
+  return column;
+}
+
+template <typename State>
+void FlamegraphBuilder::StringAggregateColumn(const core::Tree::Column& input,
+                                              AggregateColumns* output) {
+  std::vector<State> retained(input_.row_count);
+  // All-null columns are materialized as Int64 without any string storage;
+  // every row is skipped by the null check below so the span is never read,
+  // but avoid constructing it over non-string data entirely.
+  core::Span<const StringPool::Id> values;
+  if (!IsAllNullColumn(input)) {
+    values = input.unchecked_span<StringPool::Id>();
+  }
+  for (uint32_t row = 0; row < input_.row_count; ++row) {
+    if (input.null_bv.size() > 0 && !input.null_bv.is_set(row)) {
+      continue;
+    }
+    const PathState& state = path_state_[row];
+    const uint32_t retained_frame = state.retained_frame;
+    if (retained_frame == core::Tree::kNullParent || state.StackIsHidden()) {
+      continue;
+    }
+    retained[retained_frame].Add(values[row], config_.pool);
+  }
+
+  std::vector<State> downward(downward_tree_.size());
+  for (uint32_t frame = 0; frame < input_.row_count; ++frame) {
+    const PathState& state = path_state_[frame];
+    if (!state.IsRetained(frame) || !retained[frame].has_value() ||
+        !state.ContributesToDownwardCumulative(required_show_stack_bits_)) {
+      continue;
+    }
+    downward[state.downward_node].Merge(retained[frame], config_.pool);
+  }
+
+  std::vector<State> upward(upward_tree_.size());
+  for (const TreeConstituent& constituent : upward_aggregate_constituents_) {
+    if (retained[constituent.frame].has_value()) {
+      upward[constituent.node].Merge(retained[constituent.frame], config_.pool);
+    }
+  }
+
+  output->downward = StringAggregateStatesToColumn(downward);
+  output->upward = StringAggregateStatesToColumn(upward);
+}
+
 base::Status FlamegraphBuilder::ComputeAggregates() {
   aggregate_columns_.resize(config_.aggregate_columns.size());
   for (uint32_t i = 0; i < config_.aggregate_columns.size(); ++i) {
-    const core::Tree::Column& input = *config_.aggregate_columns[i].input;
-    if (input.type.Is<core::Int64>()) {
-      RETURN_IF_ERROR(
-          SumAggregateColumn<int64_t>(input, &aggregate_columns_[i]));
-    } else {
-      RETURN_IF_ERROR(
-          SumAggregateColumn<double>(input, &aggregate_columns_[i]));
+    const Config::AggregateColumn& aggregate = config_.aggregate_columns[i];
+    const core::Tree::Column& input = *aggregate.input;
+    switch (aggregate.aggregate) {
+      case Config::Aggregate::kSum:
+        if (input.type.Is<core::Int64>()) {
+          RETURN_IF_ERROR(
+              SumAggregateColumn<int64_t>(input, &aggregate_columns_[i]));
+        } else {
+          RETURN_IF_ERROR(
+              SumAggregateColumn<double>(input, &aggregate_columns_[i]));
+        }
+        break;
+      case Config::Aggregate::kOneOrSummary:
+        StringAggregateColumn<OneOrSummaryState>(input, &aggregate_columns_[i]);
+        break;
+      case Config::Aggregate::kConcatWithComma:
+        StringAggregateColumn<ConcatWithCommaState>(input,
+                                                    &aggregate_columns_[i]);
+        break;
     }
   }
   return base::OkStatus();
@@ -973,7 +1148,7 @@ base::StatusOr<core::Tree> FlamegraphBuilder::PackOutput() {
 
 }  // namespace
 
-base::StatusOr<core::Tree> Build(core::Tree&& tree, const Config& config) {
+base::StatusOr<core::Tree> Build(const core::Tree& tree, const Config& config) {
   PERFETTO_DCHECK(IsValidConfig(config));
   return FlamegraphBuilder(tree, config).Run();
 }
