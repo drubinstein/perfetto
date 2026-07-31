@@ -320,6 +320,7 @@ export class PluginsPage implements m.ClassComponent<PluginsPageAttrs> {
     const dependantPlugins =
       this.dependantsByPluginId.get(plugin.desc.id) ?? [];
     const isExperimental = plugin.desc.status === 'experimental';
+    const isPreview = plugin.desc.status === 'preview';
     const descText = plugin.desc.description?.trim();
     return m(SettingsCard, {
       key: plugin.desc.id,
@@ -328,6 +329,7 @@ export class PluginsPage implements m.ClassComponent<PluginsPageAttrs> {
         'pf-plugins-page__card',
         plugin.enableFlag.get() && 'pf-plugins-page__card--enabled',
         isExperimental && 'pf-plugins-page__card--experimental',
+        isPreview && 'pf-plugins-page__card--preview',
       ),
       title: renderSegments(idSegments ?? plugin.desc.id),
       linkHref: `#!/plugins/${encodeURIComponent(plugin.desc.id)}`,
@@ -341,6 +343,16 @@ export class PluginsPage implements m.ClassComponent<PluginsPageAttrs> {
               intent: Intent.Danger,
             },
             ' This plugin is experimental and may contain unstable features.',
+          ),
+        isPreview &&
+          m(
+            Callout,
+            {
+              className: 'pf-plugins-page__warning',
+              icon: 'info',
+              intent: Intent.Warning,
+            },
+            ' This plugin is in preview and may contain unstable features.',
           ),
         exists(descriptionSegments)
           ? renderSegments(descriptionSegments)

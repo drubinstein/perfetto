@@ -29,7 +29,7 @@ export default class implements PerfettoPlugin {
   static readonly id = 'dev.perfetto.Memscope';
   static readonly description =
     'Live memory profiler for Android/Linux devices';
-  static readonly status: PluginStatus = 'experimental';
+  static readonly status: PluginStatus = 'preview';
   static readonly dependencies = [RecordPageV2];
 
   static onActivate(app: App) {
@@ -57,6 +57,7 @@ export default class implements PerfettoPlugin {
           });
         } else {
           return m(ConnectionPage, {
+            app,
             onConnected: (result) => {
               session = new LiveSession(app, result);
               session.onSnapshot(() => m.redraw());

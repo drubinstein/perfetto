@@ -24,10 +24,11 @@ import {
   NUM,
   STR,
 } from '../../../../trace_processor/query_result';
+import {Anchor} from '../../../../widgets/anchor';
 import {Button, ButtonGroup, ButtonVariant} from '../../../../widgets/button';
 import {Intent} from '../../../../widgets/common';
 import {EmptyState} from '../../../../widgets/empty_state';
-import {MenuDivider, MenuItem, PopupMenu} from '../../../../widgets/menu';
+import {MenuItem, PopupMenu} from '../../../../widgets/menu';
 import {PopupPosition} from '../../../../widgets/popup';
 import {Select} from '../../../../widgets/select';
 import {Callout} from '../../components/callout';
@@ -87,7 +88,37 @@ export class MemoryOverviewPage implements m.Component<MemoryOverviewPageAttrs> 
         openByDefault,
         hideDefaultChangedHint,
       ),
+      this.renderPreviewBanner(trace),
       this.renderPageContent(trace, subpage, onSubpageChange),
+    );
+  }
+
+  private renderPreviewBanner(trace: Trace): m.Children {
+    return m(
+      Callout,
+      {
+        className: 'pf-memscope-preview-callout',
+        icon: 'info',
+        intent: Intent.Warning,
+      },
+      m('.pf-memscope-default-page-callout__body', [
+        m(
+          'span.pf-memscope-default-page-callout__message',
+          'This feature is in preview.',
+        ),
+        m(
+          '.pf-memscope-default-page-callout__actions',
+          m(
+            Anchor,
+            {
+              href: getBugReportUrl(trace),
+              target: '_blank',
+              startIcon: 'bug_report',
+            },
+            'Provide feedback',
+          ),
+        ),
+      ]),
     );
   }
 
@@ -153,13 +184,6 @@ export class MemoryOverviewPage implements m.Component<MemoryOverviewPageAttrs> 
                 label: 'Dismiss forever',
                 icon: 'close',
                 onclick: () => hideDefaultChangedHint.set(true),
-              }),
-              m(MenuDivider),
-              m(MenuItem, {
-                label: 'Submit feedback',
-                icon: 'bug_report',
-                onclick: () =>
-                  window.open(getBugReportUrl(trace), '_blank', 'noopener'),
               }),
             ),
           ),

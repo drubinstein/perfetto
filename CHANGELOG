@@ -76,6 +76,7 @@ Unreleased:
     * Update node to v22.23.1 and pnpm to 10.34.5.
     * Allow pivoting on arg values in slice aggregation table.
     * Bump to vite v8.1.5 and typescript v7.0.2, vastly improving build times.
+    * Memscope features are now in preview (enabled by default). The memory overview page will open when opening a trace with smaps snapshots + the memscope recording page is available in the sidebar.
   SDK:
     * Reworked the C SDK shared library export macros: static linking (the
       default) no longer needs any macros. Define

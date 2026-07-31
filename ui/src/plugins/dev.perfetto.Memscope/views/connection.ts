@@ -20,6 +20,9 @@ import {Button, ButtonVariant} from '../../../widgets/button';
 import {Intent} from '../../../widgets/common';
 import {TextInput} from '../../../widgets/text_input';
 import {RadioGroup} from '../../../widgets/radio_group';
+import {Anchor} from '../../../widgets/anchor';
+import type {App} from '../../../public/app';
+import {getBugReportUrl} from '../../../public/utils';
 import type {AdbDevice} from '../../dev.perfetto.RecordTraceV2/adb/adb_device';
 import {
   WDP_TRACK_DEVICES_SCHEMA,
@@ -37,6 +40,7 @@ import {TracedWebsocketTarget} from '../../dev.perfetto.RecordTraceV2/traced_ove
 import {AsyncWebsocket} from '../../dev.perfetto.RecordTraceV2/websocket/async_websocket';
 import {Page} from '../components/page';
 import {Hero} from '../components/hero';
+import {Callout} from '../components/callout';
 
 export interface ConnectionResult {
   device?: AdbDevice;
@@ -45,6 +49,7 @@ export interface ConnectionResult {
 }
 
 interface ConnectionPageAttrs {
+  readonly app: App;
   onConnected: (result: ConnectionResult) => void;
 }
 
@@ -88,6 +93,7 @@ export class ConnectionPage implements m.ClassComponent<ConnectionPageAttrs> {
     return m(
       Page,
       m(Page.Title, 'Memscope'),
+      this.renderPreviewBanner(attrs.app),
       m(
         Hero,
         m(Hero.Icon, {icon: 'memory'}),
@@ -118,6 +124,35 @@ export class ConnectionPage implements m.ClassComponent<ConnectionPageAttrs> {
         this.renderConnectBox(attrs),
         this.error && m('.pf-memscope-error', this.error),
       ),
+    );
+  }
+
+  private renderPreviewBanner(app: App): m.Children {
+    return m(
+      Callout,
+      {
+        className: 'pf-memscope-preview-callout',
+        icon: 'info',
+        intent: Intent.Warning,
+      },
+      m('.pf-memscope-default-page-callout__body', [
+        m(
+          'span.pf-memscope-default-page-callout__message',
+          'This feature is in preview.',
+        ),
+        m(
+          '.pf-memscope-default-page-callout__actions',
+          m(
+            Anchor,
+            {
+              href: getBugReportUrl(app),
+              target: '_blank',
+              startIcon: 'bug_report',
+            },
+            'Provide feedback',
+          ),
+        ),
+      ]),
     );
   }
 

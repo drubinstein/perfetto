@@ -19,12 +19,15 @@ import type {
   LineChartSeries,
 } from '../../../components/widgets/charts/line_chart';
 import type {App} from '../../../public/app';
+import {getBugReportUrl} from '../../../public/utils';
+import {Anchor} from '../../../widgets/anchor';
 import {Button, ButtonGroup, ButtonVariant} from '../../../widgets/button';
 import {Chip} from '../../../widgets/chip';
 import {Intent} from '../../../widgets/common';
 import {MenuDivider, MenuItem, PopupMenu} from '../../../widgets/menu';
 import {PopupPosition} from '../../../widgets/popup';
 import {RadioGroup} from '../../../widgets/radio_group';
+import {Callout} from '../components/callout';
 import {Page} from '../components/page';
 import type {
   LiveSession,
@@ -125,12 +128,42 @@ export class Dashboard implements m.ClassComponent<DashboardAttrs> {
 
         // Title bar with status and actions (always shown).
         this.renderTitleBar(attrs),
+        this.renderPreviewBanner(attrs.app),
 
         // Profile page or dashboard content.
         session.profile !== undefined
           ? this.renderProfilePage(attrs, session.profile)
           : this.renderDashboard(attrs),
       ),
+    );
+  }
+
+  private renderPreviewBanner(app: App): m.Children {
+    return m(
+      Callout,
+      {
+        className: 'pf-memscope-preview-callout',
+        icon: 'info',
+        intent: Intent.Warning,
+      },
+      m('.pf-memscope-default-page-callout__body', [
+        m(
+          'span.pf-memscope-default-page-callout__message',
+          'This feature is in preview.',
+        ),
+        m(
+          '.pf-memscope-default-page-callout__actions',
+          m(
+            Anchor,
+            {
+              href: getBugReportUrl(app),
+              target: '_blank',
+              startIcon: 'bug_report',
+            },
+            'Provide feedback',
+          ),
+        ),
+      ]),
     );
   }
 
