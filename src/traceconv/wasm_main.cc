@@ -76,6 +76,14 @@ uint64_t StringToUint64OrDie(const char* str) {
   return *n;
 }
 
+// Maps a base::Status to the process exit code, logging the failure reason.
+int ToExitCode(const base::Status& status) {
+  if (status.ok())
+    return 0;
+  PERFETTO_ELOG("%s", status.c_message());
+  return 1;
+}
+
 int TextToTrace(std::istream* input, std::ostream* output) {
   std::string trace_text(std::istreambuf_iterator<char>{*input},
                          std::istreambuf_iterator<char>{});
@@ -200,19 +208,19 @@ int Main(int argc, char** argv) {
     return TextToTrace(input_stream, output_stream);
 
   if (format == "json")
-    return trace_to_text::TraceToJson(input_stream, output_stream,
-                                      /*compress=*/false, truncate_keep,
-                                      full_sort);
+    return ToExitCode(trace_to_text::TraceToJson(input_stream, output_stream,
+                                                 /*compress=*/false,
+                                                 truncate_keep, full_sort));
 
   if (format == "systrace")
-    return trace_to_text::TraceToSystrace(input_stream, output_stream,
-                                          /*ctrace=*/false, truncate_keep,
-                                          full_sort);
+    return ToExitCode(trace_to_text::TraceToSystrace(
+        input_stream, output_stream, /*ctrace=*/false, truncate_keep,
+        full_sort));
 
   if (format == "ctrace")
-    return trace_to_text::TraceToSystrace(input_stream, output_stream,
-                                          /*ctrace=*/true, truncate_keep,
-                                          full_sort);
+    return ToExitCode(trace_to_text::TraceToSystrace(
+        input_stream, output_stream, /*ctrace=*/true, truncate_keep,
+        full_sort));
 
   if (truncate_keep != trace_to_text::Keep::kAll) {
     PERFETTO_ELOG("--truncate is unsupported for the '%s' format.",
@@ -228,29 +236,27 @@ int Main(int argc, char** argv) {
   if (format == "text") {
     trace_to_text::TraceToTextOptions options;
     options.skip_unknown_fields = skip_unknown_fields;
-    return trace_to_text::TraceToText(input_stream, output_stream, options) ? 0
-                                                                            : 1;
+    return ToExitCode(
+        trace_to_text::TraceToText(input_stream, output_stream, options));
   }
 
   if (format == "profile")
-    return trace_to_text::TraceToProfile(input_stream, pid, timestamps,
-                                         !profile_no_annotations, output_dir,
-                                         profile_type, verbose);
+    return ToExitCode(trace_to_text::TraceToProfile(
+        input_stream, pid, timestamps, !profile_no_annotations, output_dir,
+        profile_type, verbose));
 
   if (format == "java_heap_profile")
-    return trace_to_text::TraceToProfile(
+    return ToExitCode(trace_to_text::TraceToProfile(
         input_stream, pid, timestamps, !profile_no_annotations, output_dir,
-        trace_to_text::ConversionMode::kJavaHeapProfile, verbose);
+        trace_to_text::ConversionMode::kJavaHeapProfile, verbose));
 
   if (format == "firefox")
-    return trace_to_text::TraceToFirefoxProfile(input_stream, output_stream)
-               ? 0
-               : 1;
+    return ToExitCode(
+        trace_to_text::TraceToFirefoxProfile(input_stream, output_stream));
 
   if (format == "decompress_packets")
-    return trace_to_text::UnpackCompressedPackets(input_stream, output_stream)
-               ? 0
-               : 1;
+    return ToExitCode(
+        trace_to_text::UnpackCompressedPackets(input_stream, output_stream));
 
   return Usage(argv[0]);
 }
